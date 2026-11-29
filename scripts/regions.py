@@ -17,6 +17,12 @@ REGIONS = {
         "address_bbox": (-0.88, 48.04, -0.79, 48.10),
         "home": {"street": "Avenue Saint Exupery", "postcode": "53940"},  # as the address data spells it
     },
+    "antibes": {
+        "bbox": (6.98, 43.52, 7.22, 43.68),         # Antibes, Juan-les-Pins, the Cap, Biot, Vallauris, Sophia Antipolis
+        "lat0": 43.60,
+        "address_bbox": (7.05, 43.55, 7.15, 43.62),
+        "home": {"street": "Chemin des Rastines", "postcode": "06600"},
+    },
 }
 ID = os.environ.get("RUN_REGION", "verdun")
 R = REGIONS[ID]

@@ -323,6 +323,7 @@ const PRESETS = [5, 8, 10, 15, 21.1, 30, 42.2];
 const AREAS = {
   "verdun": { name: "Verdun", file: "map-data.bin", ls: "verdun-run-loops-v1", blurb: "Montréal from Lachine to the Olympic Stadium" },
   "st-berthevin": { name: "Saint-Berthevin", file: "map-data-st-berthevin.bin", ls: "run-loops-st-berthevin-v1", blurb: "Saint-Berthevin, Laval and the countryside around them" },
+  "antibes": { name: "Antibes", file: "map-data-antibes.bin", ls: "run-loops-antibes-v1", blurb: "Antibes, Juan-les-Pins, the Cap, Biot, Vallauris and Sophia Antipolis" },
 };
 const LS_AREA = "run-loops-area";
 let AREA = (() => { try { const a = localStorage.getItem(LS_AREA); return AREAS[a] ? a : "verdun"; } catch { return "verdun"; } })();

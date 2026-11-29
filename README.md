@@ -2,7 +2,7 @@
 
 A running-route planner that runs entirely offline, in a Claude artifact or as an app installed on your phone.
 
-Two areas, picked under "Area" in the side panel: **Verdun** (Montréal; start 5e Avenue, H4G 2Z5) and **Saint-Berthevin** (Mayenne, France; start Avenue Saint-Exupéry, 53940, with Laval and the countryside around). Each area keeps its own start, settings and current loop; saved loops are listed in the area they were made in.
+Three areas, picked under "Area" in the side panel: **Verdun** (Montréal; start 5e Avenue, H4G 2Z5), **Saint-Berthevin** (Mayenne, France; start Avenue Saint-Exupéry, 53940, with Laval and the countryside around) and **Antibes** (Alpes-Maritimes, France; start Chemin des Rastines, 06600, with Juan-les-Pins, the Cap, Biot, Vallauris and Sophia Antipolis). Each area keeps its own start, settings and current loop; saved loops are listed in the area they were made in.
 
 - Pick a distance and it builds a loop from home.
 - Routing favours cycle paths and park trails over car roads (the "Path preference" slider sets how strongly).
@@ -39,7 +39,7 @@ Published: `index.html`, `map-data.bin`, `map-data-*.bin`, `manifest.webmanifest
 ```
 pip install pyarrow requests shapely numpy
 cd scripts
-export RUN_REGION=verdun   # or st-berthevin (areas are listed in scripts/regions.py)
+export RUN_REGION=verdun   # or st-berthevin, antibes (areas are listed in scripts/regions.py)
 python3 fetch_segments.py /tmp/osm/segments.parquet
 python3 fetch_context.py /tmp/osm
 python3 build_map.py /tmp/osm ../map-data.json 2026-11-18.0   # Saint-Berthevin: ../map-data-st-berthevin.json
