@@ -8,6 +8,7 @@ Three areas, picked under "Area" in the side panel: **Verdun** (Montréal; start
 - Routing favours cycle paths and park trails over car roads (the "Path preference" slider sets how strongly).
 - Loops have as few corners as possible: the router will run about 300 m further to avoid a right-angle turn, loops are ranked by corners per km, half the candidate loops use one via point less, and free via points slide to where the route runs straight through them (without leaving the target distance). Direction changes are measured across short connectors, so crossing a street to carry on the same way isn't a corner, while turning back (a hairpin, or crossing to the other sidewalk to come back the way you came) costs a lot, also where one leg hands over to the next. The loop summary counts corners and turn-backs.
 - Fewer interruptions: loops avoid traffic lights (junctions and signalised crossings) and, less strongly, stop signs. "Avoid traffic lights" sets how much further the router will run to skip one (up to 600 m per light at full, a fifth of that per stop sign; 70% by default). Lights are only charged where you cross or run through the junction: running past it on a sidewalk is free. The loop summary counts traffic lights and stop signs, and the lights on the loop show as red dots when zoomed in. Skipping lights often means a few more corners through quiet side streets; slide it down to trade back.
+- Fewer hills: "Avoid hills" makes the router run up to 60 m further to skip each metre of climbing (and a share of that for descents; 70% by default). The loop summary shows total climb and descent with an elevation profile, and the distance pill on the map shows the climb. In Antibes this cuts a typical 10 km loop from about 230 m of climbing to about 135 m, for a few more corners. Elevation comes from the Terrain Tiles on AWS Open Data (SRTM, EU-DEM, CDEM, about 15 m resolution); bridges are smoothed over, but small bumps under 1 m are ignored and overpasses away from water can show a small dip.
 - On phones the controls are a bottom sheet: distance and the loop buttons stay visible; tap or swipe up "More options" for the rest, touch the map to fold it away.
 - Drag the route line to pull it through a new point (up to 9 points, the most a Google Maps link takes), drag a white dot to move it, tap a dot to remove it.
 - "Fit to distance" rescales an edited loop back to the target; "Export GPX" saves it for a watch; "Export for My Maps" saves a KML file (styled route, start pin, km markers) to import into Google My Maps (Create a new map → Import).
@@ -31,7 +32,7 @@ Published: `index.html`, `map-data.bin`, `map-data-*.bin`, `manifest.webmanifest
 ## Files
 
 - `index.html` – the app (canvas map + A* routing in the browser). The base map is drawn once into cached tiles per zoom level, so panning and pinching only copy images.
-- `map-data.bin` – what the app loads: the routing graph, traffic lights and stop signs, water and parks for southwest Montréal, downtown, the Plateau and the islands (about 25 × 22 km, enough for marathon loops), as gzipped delta-coded typed arrays (2.8 MB).
+- `map-data.bin` – what the app loads: the routing graph, traffic lights and stop signs, elevation, water and parks for southwest Montréal, downtown, the Plateau and the islands (about 25 × 22 km, enough for marathon loops), as gzipped delta-coded typed arrays (3.1 MB).
 - `map-data.json` – the same data as JSON, the source `map-data.bin` is packed from.
 - `manifest.webmanifest`, `sw.js`, `icons/` – make it an installable, offline app.
 - `scripts/` – rebuilds the map from Overture Maps (OpenStreetMap-based) GeoParquet on AWS Open Data:
@@ -44,6 +45,7 @@ python3 fetch_segments.py /tmp/osm/segments.parquet
 python3 fetch_context.py /tmp/osm
 python3 build_map.py /tmp/osm ../map-data.json 2026-11-18.0   # Saint-Berthevin: ../map-data-st-berthevin.json
 python3 add_signals.py /tmp/osm ../map-data.json
+python3 add_elevation.py ../map-data.json /tmp/terrarium   # needs Pillow; downloads Terrain Tiles from AWS
 python3 pack_map.py ../map-data.json ../map-data.bin
 ```
 
