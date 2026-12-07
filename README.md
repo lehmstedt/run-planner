@@ -57,6 +57,6 @@ After changing `map-data.bin`, bump `VERSION` in `sw.js` so installed apps downl
 
 Footpaths that run alongside a street are treated as that street (sidewalks), so they don't count as trails.
 
-When the map loads, edges longer than 80 m (river paths, park trails, long streets) get extra nodes every 40–80 m, and a tap snaps to the street drawn under the finger (the nearest edge, not the nearest node), so a point can go anywhere along a green path. The new nodes only have two edges, so corners and traffic lights are counted as before.
+A tap or a dropped dot goes exactly where the finger is, on the street drawn under it (the nearest edge, not the nearest node, which can be on a parallel street): if that's more than 8 m from the edge's ends, the edge is cut in two there with a new node (the graph keeps room for 4,000 of them). When the map loads, edges longer than 80 m also get nodes every 40–80 m, which gives out-and-backs more places to turn around. These nodes only have two edges, so corners and traffic lights are counted as before.
 
 Map data © OpenStreetMap contributors (ODbL), via Overture Maps.
