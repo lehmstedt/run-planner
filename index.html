@@ -399,25 +399,28 @@ function parseMap(buf) {
   return { meta, a };
 }
 function buildGraph({ meta, a }) {
-  const n = meta.n, m = meta.m, kx = meta.kx, ky = meta.ky;
-  const qx = new Int32Array(n), qy = new Int32Array(n), nx = new Float32Array(n), ny = new Float32Array(n);
-  for (let i = 0, x = 0, y = 0; i < n; i++) { x += a.nodeD[2 * i]; y += a.nodeD[2 * i + 1]; qx[i] = x; qy[i] = y; nx[i] = x * kx; ny[i] = -y * ky; }
-  const side = new Uint8Array(m), ea = new Int32Array(m), eb = new Int32Array(m), ec = new Uint8Array(m), en = a.en, el = new Float32Array(m);
-  const deg = new Int32Array(n + 1);
-  for (let i = 0, p = 0; i < m; i++) {
-    p += a.eaD[i]; ea[i] = p; eb[i] = p + a.ebD[i];
-    const c = a.ecode[i]; ec[i] = c % 10; side[i] = c >= 10 ? 1 : 0; el[i] = a.elDm[i] / 10;
-    deg[ea[i] + 1]++; if (eb[i] !== ea[i]) deg[eb[i] + 1]++;
+  const n0 = meta.n, m0 = meta.m, kx = meta.kx, ky = meta.ky;
+  const qx = new Int32Array(n0), qy = new Int32Array(n0), nx0 = new Float32Array(n0), ny0 = new Float32Array(n0);
+  for (let i = 0, x = 0, y = 0; i < n0; i++) { x += a.nodeD[2 * i]; y += a.nodeD[2 * i + 1]; qx[i] = x; qy[i] = y; nx0[i] = x * kx; ny0[i] = -y * ky; }
+  const side0 = new Uint8Array(m0), ea0 = new Int32Array(m0), eb0 = new Int32Array(m0), ec0 = new Uint8Array(m0), el0 = new Float32Array(m0);
+  for (let i = 0, p = 0; i < m0; i++) {
+    p += a.eaD[i]; ea0[i] = p; eb0[i] = p + a.ebD[i];
+    const c = a.ecode[i]; ec0[i] = c % 10; side0[i] = c >= 10 ? 1 : 0; el0[i] = a.elDm[i] / 10;
   }
+  // edge geometry in metres (inner points of edge e: goff[e] .. goff[e+1]-1)
+  const goff0 = a.goff, gD = a.gD, gpts0 = new Float32Array(2 * goff0[m0]);
+  for (let i = 0; i < m0; i++) {
+    let x = qx[ea0[i]], y = qy[ea0[i]];
+    for (let k = goff0[i]; k < goff0[i + 1]; k++) { x += gD[2 * k]; y += gD[2 * k + 1]; gpts0[2 * k] = x * kx; gpts0[2 * k + 1] = -y * ky; }
+  }
+  const nz0 = a.nodeZ || new Int16Array(n0), climb0 = a.climb || new Uint16Array(2 * m0), hasZ = !!a.nodeZ;
+  const { n, m, nx, ny, ea, eb, ec, side, el, en, goff, gpts, nz, climb, ell } =
+    splitLongEdges({ n: n0, m: m0, nx: nx0, ny: ny0, ea: ea0, eb: eb0, ec: ec0, side: side0, el: el0, en: a.en, goff: goff0, gpts: gpts0, nz: nz0, climb: climb0 });
+  const deg = new Int32Array(n + 1);
+  for (let i = 0; i < m; i++) { deg[ea[i] + 1]++; if (eb[i] !== ea[i]) deg[eb[i] + 1]++; }
   for (let i = 0; i < n; i++) deg[i + 1] += deg[i];
   const adj = new Int32Array(deg[n]), fill = deg.slice(0, n);
   for (let i = 0; i < m; i++) { adj[fill[ea[i]]++] = i; if (eb[i] !== ea[i]) adj[fill[eb[i]]++] = i; }
-  // edge geometry in metres (inner points of edge e: goff[e] .. goff[e+1]-1)
-  const goff = a.goff, gD = a.gD, gpts = new Float32Array(2 * goff[m]);
-  for (let i = 0; i < m; i++) {
-    let x = qx[ea[i]], y = qy[ea[i]];
-    for (let k = goff[i]; k < goff[i + 1]; k++) { x += gD[2 * k]; y += gD[2 * k + 1]; gpts[2 * k] = x * kx; gpts[2 * k + 1] = -y * ky; }
-  }
   // unit direction leaving each end of an edge (first geometry point at least 6 m away), for turn costs
   const dA = new Float32Array(2 * m), dB = new Float32Array(2 * m);
   const ptOf = (e, q) => q < 0 ? [nx[ea[e]], ny[ea[e]]] : q >= goff[e + 1] - goff[e] ? [nx[eb[e]], ny[eb[e]]] : [gpts[2 * (goff[e] + q)], gpts[2 * (goff[e] + q) + 1]];
@@ -446,10 +449,9 @@ function buildGraph({ meta, a }) {
     }
     return { poly, ring, pts, count: poly.length - 1 };
   };
-  const sig = buildSignals(a, n, nx, ny, kx, ky, grid, CELL, gy0);
+  const sig = buildSignals(a, n, n0, nx, ny, kx, ky, grid, CELL, gy0);
   // elevation (scripts/add_elevation.py): node height and per-edge climb a->b, in decimetres; flat when the map has none
-  const nz = a.nodeZ || new Int16Array(n), climb = a.climb || new Uint16Array(2 * m), hasZ = !!a.nodeZ;
-  return { n, m, nx, ny, ea, eb, ec, side, en, el, off: deg, adj, dA, dB, goff, gpts, grid, CELL, gy0, names: meta.names, ...sig, nz, climb, hasZ,
+  return { n, m, nx, ny, ea, eb, ec, side, en, el, ell, off: deg, adj, dA, dB, goff, gpts, grid, CELL, gy0, names: meta.names, ...sig, nz, climb, hasZ,
     water: polys(a.waterPoly, a.waterRing, a.waterD), parks: polys(a.parkPoly, a.parkRing, a.parkD), kx, ky };
 }
 
@@ -457,7 +459,7 @@ function buildGraph({ meta, a }) {
 // Every node within reach of a group's points belongs to it (sigOf[node] = group, -1 for none); a light wins over a stop sign.
 // OSM puts most signals on the approaches, a few metres before the junction, hence the reach.
 const SIG_REACH = [0, 20, 15], SIG_LIGHT = 1, SIG_STOP = 2;
-function buildSignals(a, n, nx, ny, kx, ky, grid, CELL, gy0) {
+function buildSignals(a, n, n0, nx, ny, kx, ky, grid, CELL, gy0) {
   const sigOf = new Int32Array(n).fill(-1), sigDist = new Float32Array(n).fill(Infinity);
   if (!a.sigOff) return { sigOf, sigK: new Uint8Array(0), sigX: new Float32Array(0), sigY: new Float32Array(0) };
   const off = a.sigOff, d = a.sigD, ng = a.sigK.length, sigX = new Float32Array(ng), sigY = new Float32Array(ng);
@@ -472,6 +474,7 @@ function buildSignals(a, n, nx, ny, kx, ky, grid, CELL, gy0) {
       for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) {
         const c = grid.get(i * 100000 + j); if (!c) continue;
         for (const v of c) {
+          if (v >= n0) continue; // points added along long edges are never at a light
           const dd = Math.hypot(nx[v] - px, ny[v] - py);
           if (dd > R) continue;
           const cur = sigOf[v];
@@ -502,9 +505,88 @@ function nearestNode(x, y, filter) {
   }
   return best;
 }
+// A tapped point goes on the street drawn under the finger: the nearest edge (by its drawn line),
+// at that edge's end nearer the tap, rather than the nearest node, which can be on a parallel street.
+function snapTap(x, y) {
+  const { grid, CELL, gy0, off, adj, ea, eb, goff, gpts, nx, ny } = G;
+  const cx = Math.floor(x / CELL), cy = Math.floor((y - gy0) / CELL), seen = new Set();
+  let best = -1, bd = 60; // metres
+  for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) {
+    const c = grid.get(i * 100000 + j); if (!c) continue;
+    for (const k of c) for (let p = off[k]; p < off[k + 1]; p++) {
+      const e = adj[p]; if (seen.has(e)) continue; seen.add(e);
+      let px = nx[ea[e]], py = ny[ea[e]];
+      for (let q = goff[e]; q <= goff[e + 1]; q++) {
+        const qx = q < goff[e + 1] ? gpts[2 * q] : nx[eb[e]], qy = q < goff[e + 1] ? gpts[2 * q + 1] : ny[eb[e]];
+        const dx = qx - px, dy = qy - py, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / L2));
+        const d = Math.hypot(px + t * dx - x, py + t * dy - y);
+        if (d < bd) { bd = d; best = e; }
+        px = qx; py = qy;
+      }
+    }
+  }
+  if (best < 0) return nearestNode(x, y);
+  const a = ea[best], b = eb[best];
+  return Math.hypot(nx[a] - x, ny[a] - y) <= Math.hypot(nx[b] - x, ny[b] - y) ? a : b;
+}
 // Waypoints snap to junctions (no dead ends, so loops don't grow out-and-back spurs).
 const junction = (k) => G.off[k + 1] - G.off[k] >= 3;
 const friendly = (k) => { if (!junction(k)) return false; for (let p = G.off[k]; p < G.off[k + 1]; p++) { const e = G.adj[p]; if (G.ec[e] <= 1 || (G.ec[e] === 4 && !G.side[e])) return true; } return false; };
+
+// Long edges (river paths, park trails) get extra nodes every 40–80 m along them, so a tap on them
+// can put a point there instead of snapping to the nearest street junction. The pieces are longer than
+// SHORT_M and the new nodes have two edges, so corner counting and routing don't change.
+const SPLIT_PIECE = 40;
+function splitLongEdges(g) {
+  const pieces = (e) => g.el[e] >= 2 * SPLIT_PIECE ? Math.floor(g.el[e] / SPLIT_PIECE) : 1;
+  let addN = 0, addG = 0;
+  for (let e = 0; e < g.m; e++) { const k = pieces(e); addN += k - 1; if (k > 1) addG += k - 1; }
+  if (!addN) return { ...g, ell: g.el };
+  const n = g.n + addN, m = g.m + addN;
+  const nx = new Float32Array(n), ny = new Float32Array(n), nz = new Int16Array(n);
+  nx.set(g.nx); ny.set(g.ny); nz.set(g.nz);
+  const ea = new Int32Array(m), eb = new Int32Array(m), ec = new Uint8Array(m), side = new Uint8Array(m), el = new Float32Array(m), ell = new Float32Array(m);
+  const en = new (g.en.constructor)(m), climb = new Uint16Array(2 * m), goff = new Uint32Array(m + 1);
+  const gpts = new Float32Array(g.gpts.length + 2 * addG * 2); // a cut can add a point to each side
+  let ne = 0, nn = g.n, gp = 0;
+  const emit = (A, B, e, len, frac, pts, label) => {
+    ea[ne] = A; eb[ne] = B; ec[ne] = g.ec[e]; side[ne] = g.side[e]; en[ne] = g.en[e]; el[ne] = len; ell[ne] = label;
+    climb[2 * ne] = Math.round(g.climb[2 * e] * frac); climb[2 * ne + 1] = Math.round(g.climb[2 * e + 1] * frac);
+    goff[ne] = gp >> 1; for (const v of pts) gpts[gp++] = v; ne++;
+  };
+  for (let e = 0; e < g.m; e++) {
+    const k = pieces(e), g0 = g.goff[e], g1 = g.goff[e + 1];
+    if (k === 1) { emit(g.ea[e], g.eb[e], e, g.el[e], 1, g.gpts.subarray(2 * g0, 2 * g1), g.el[e]); continue; }
+    // the edge's polyline, and where along it to cut
+    const P = [g.nx[g.ea[e]], g.ny[g.ea[e]]];
+    for (let q = g0; q < g1; q++) P.push(g.gpts[2 * q], g.gpts[2 * q + 1]);
+    P.push(g.nx[g.eb[e]], g.ny[g.eb[e]]);
+    let geo = 0; for (let i = 2; i < P.length; i += 2) geo += Math.hypot(P[i] - P[i - 2], P[i + 1] - P[i - 1]);
+    const za = g.nz[g.ea[e]], zb = g.nz[g.eb[e]];
+    let from = g.ea[e], acc = 0, i = 2, inner = [];
+    for (let j = 1; j <= k; j++) {
+      const target = geo * j / k;
+      let node;
+      if (j === k) { for (; i < P.length - 2; i += 2) inner.push(P[i], P[i + 1]); node = g.eb[e]; }
+      else {
+        for (;;) {
+          const sl = Math.hypot(P[i] - P[i - 2], P[i + 1] - P[i - 1]);
+          if (acc + sl >= target || i >= P.length - 2) {
+            const t = sl ? (target - acc) / sl : 0, x = P[i - 2] + t * (P[i] - P[i - 2]), y = P[i - 1] + t * (P[i + 1] - P[i - 1]);
+            node = nn++; nx[node] = x; ny[node] = y; nz[node] = Math.round(za + (zb - za) * j / k);
+            P[i - 2] = x; P[i - 1] = y; acc = target; // carry on from the cut
+            break;
+          }
+          acc += sl; inner.push(P[i], P[i + 1]); i += 2;
+        }
+      }
+      emit(from, node, e, g.el[e] / k, 1 / k, inner, j === Math.ceil(k / 2) ? g.el[e] : 0);
+      from = node; inner = [];
+    }
+  }
+  goff[ne] = gp >> 1;
+  return { n, m, nx, ny, ea, eb, ec, side, el, en, goff, gpts: gpts.subarray(0, gp), nz, climb, ell };
+}
 
 // ---------------------------------------------------------------- routing (A*)
 let costF = new Float32Array(9);
@@ -1168,12 +1250,12 @@ function query(b, x0, y0, x1, y1) {
 function buildLabels() {
   const { nx, ny, ea, eb, goff, gpts } = G, labels = [];
   for (let e = 0; e < G.m; e++) {
-    const c = G.ec[e]; if (!G.en[e] || G.el[e] < 140 || G.side[e] || c === 2 || c === 3) continue;
+    const c = G.ec[e]; if (!G.en[e] || G.ell[e] < 140 || G.side[e] || c === 2 || c === 3) continue;
     const g0 = goff[e], cnt = goff[e + 1] - g0 + 2;
     const pt = (q) => q === 0 ? [nx[ea[e]], ny[ea[e]]] : q === cnt - 1 ? [nx[eb[e]], ny[eb[e]]] : [gpts[2 * (g0 + q - 1)], gpts[2 * (g0 + q - 1) + 1]];
     const q = Math.max(0, Math.floor(cnt / 2) - 1), [ax, ay] = pt(q), [bx, by] = pt(q + 1);
     let an = Math.atan2(by - ay, bx - ax); if (an > Math.PI / 2) an -= Math.PI; if (an < -Math.PI / 2) an += Math.PI;
-    labels.push({ x: (ax + bx) / 2, y: (ay + by) / 2, a: an, t: G.names[G.en[e]], major: c >= 5, len: G.el[e], w: 0, wf: "" });
+    labels.push({ x: (ax + bx) / 2, y: (ay + by) / 2, a: an, t: G.names[G.en[e]], major: c >= 5, len: G.ell[e], w: 0, wf: "" });
   }
   labels.sort((p, q) => (q.major - p.major) || (q.len - p.len));
   return labels;
@@ -1521,7 +1603,7 @@ cv.addEventListener("pointermove", (ev) => {
   if (drag.type === "pan" || drag.type === "tap-home") {
     view.x = drag.vx - (sx - drag.sx) / view.s; view.y = drag.vy - (sy - drag.sy) / view.s; draw(); return;
   }
-  const [wx, wy] = toWorld(sx, sy), nd = nearestNode(wx, wy);
+  const [wx, wy] = toWorld(sx, sy), nd = snapTap(wx, wy);
   if (nd < 0) return;
   ui.pill.classList.add("live");
   if (waypoints[drag.wp] !== nd) { bumpRun(); tuning = false; waypoints[drag.wp] = nd; liveReroute(); }
@@ -1548,7 +1630,7 @@ function endPointer(ev) {
     if (d.type !== "wp") return;
   }
   if (d.folding) return;
-  if (d.type === "pan") { addPointAt(nearestNode(wx, wy)); return; } // a tap off the route
+  if (d.type === "pan") { addPointAt(snapTap(wx, wy)); return; } // a tap off the route
   if (d.type === "line") { // a tap on the line: a dot there, the route doesn't change
     if (!canAddDot()) return;
     const nd = nodeOnLeg(d.leg, wx, wy); if (nd < 0) return;
