@@ -93,6 +93,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .scale-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-top: -4px; }
 
 .actions { display: grid; gap: 8px; }
+.actions:has(#draw:not([hidden])) { grid-template-columns: 1fr 1fr; }
 .modes .chip { font-size: 13px; padding: 6px 12px; }
 .btn { font: 600 14px var(--f-body); padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--ground); color: var(--ink); cursor: pointer; }
 .btn:hover:not(:disabled) { border-color: var(--ink-2); }
@@ -174,6 +175,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
     padding-block: 0 max(14px, env(safe-area-inset-bottom, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
     gap: 12px; overscroll-behavior: contain;
   }
+  .rail > * { flex-shrink: 0; }
   .rail.collapsed .more { display: none; }
   .rail.collapsed { overflow: hidden; }
   .sheet-handle {
@@ -257,6 +259,7 @@ button, input, label { touch-action: manipulation; -webkit-tap-highlight-color: 
 
     <div class="actions">
       <button class="btn primary" id="gen">New loop</button>
+      <button class="btn" id="draw" hidden>Draw my own</button>
     </div>
 
     <section class="stats more" aria-live="polite">
@@ -277,10 +280,11 @@ button, input, label { touch-action: manipulation; -webkit-tap-highlight-color: 
     <section class="block more" aria-labelledby="edit-label">
       <div class="label" id="edit-label">Reroute</div>
       <ul class="help">
-        <li>Press and hold a dot until it grows, then drag to move it. A quick drag just moves the map.</li>
+        <li>Tap a dot to pick it, then drag it to move it (or press and hold any dot and drag). A quick drag just moves the map.</li>
         <li>Press and hold the orange line to add a dot there and drag it; tap the line to drop a dot without changing the route.</li>
-        <li id="help-out" hidden>Out and back: tap the map anywhere off the route to run on to there. Your edits keep whatever distance they make; Match distance brings it back to the target.</li>
-        <li>Tap a dot to remove it. Dots you place turn dark and stay put. Undo (also on the map) takes back any change.</li>
+        <li>Tap the map off the route to add a point there: a loop goes through it.</li>
+        <li id="help-out" hidden>Out and back: tap the map off the route to run on to there, or "Draw my own route" to start from home. The total is twice the way out; nothing shifts to keep a distance.</li>
+        <li>Picked a dot? Remove it from the note on the map. Dots you place turn dark and stay put. Undo (also on the map) takes back any change.</li>
       </ul>
       <label class="toggle" id="auto-fit-row"><input type="checkbox" id="auto-fit" checked> <span>Keep the distance on target: after each edit, the white dots shift to make up the difference.</span></label>
       <div class="edit-row">
@@ -372,6 +376,7 @@ let pinned = [];         // per waypoint: true when the runner placed or moved i
 let legs = [];           // per leg {nodes, edges, len, catLen}
 let candidates = [], candIdx = 0, candKey = ""; // ranked loops of the last search, and what they were made for
 let undoStack = [];
+let selNode = -1;        // the dot the runner picked (by node, so it survives edits that shift indexes): drawn big, moves without a hold
 const ui = {};
 const $ = (id) => document.getElementById(id);
 
@@ -922,7 +927,7 @@ function pushUndo(force) { if (waypoints.length || force) { undoStack.push(snaps
 function syncUndo() { ui.undo.disabled = !undoStack.length; ui.mapUndo.hidden = !undoStack.length; }
 function undo() {
   const s = undoStack.pop(); if (!s) return;
-  bumpRun(); tuning = false;
+  bumpRun(); tuning = false; selNode = -1;
   if (s.out !== OUT) { OUT = s.out; renderMode(); }
   waypoints = s.waypoints; legs = s.legs; pinned = s.pinned || waypoints.map(() => false);
   if (s.home !== home) { home = s.home; updateHomeLabel(); }
@@ -957,7 +962,7 @@ function insertWaypoint(legIdx, node) {
 function appendWaypoint(nd) {
   if (nd < 0 || home == null) return;
   if (!waypoints.length) { waypoints = [home]; legs = []; pinned = [false]; }
-  if (nd === waypoints[waypoints.length - 1]) return;
+  if (nd === waypoints[waypoints.length - 1]) { setStatus("That's already the turnaround", null, null, 2000); return; }
   pushUndo(true); bumpRun(); tuning = false;
   waypoints.push(nd); legs.push(null); pinned.push(true);
   const li = waypoints.length - 2;
@@ -965,7 +970,7 @@ function appendWaypoint(nd) {
   if (!legs[li]) { undo(); setStatus("No way to run there from the last point", null, null, 3000); return; }
   fixTurnBack(li);
   afterChange(false);
-  setStatus("Point added", "Undo", undo, 3000);
+  setStatus(`Out ${(legs.reduce((a, l) => a + l.len, 0) / 1000).toFixed(2)} km, so ${(totalLen() / 1000).toFixed(2)} km there and back`, "Undo", undo, 3000);
 }
 // The node of leg li nearest to a map point, away from the leg's ends (so a new dot sits on the line).
 function nodeOnLeg(li, wx, wy) {
@@ -997,6 +1002,7 @@ function removeWaypoint(i) {
 }
 
 function afterChange(fit) {
+  if (selNode >= 0 && !waypoints.includes(selNode)) { selNode = -1; clearStatus(); }
   buildRouteGeometry();
   renderStats();
   ui.fitDist.disabled = ui.gpx.disabled = ui.kml.disabled = ui.gmaps.disabled = ui.saveBtn.disabled = !legs.length;
@@ -1043,6 +1049,11 @@ function renderStats() {
   ui.pillKm.textContent = (s.len / 1000).toFixed(2) + " km";
   ui.pillDelta.textContent = ok ? `✓ ${(D / 1000).toFixed(1)} km` : `${dtxt} vs ${(D / 1000).toFixed(1)}`;
   ui.pill.dataset.state = ok ? "ok" : diff > 0 ? "over" : "under";
+  if (OUT) { // out and back: simply twice what's drawn
+    const outKm = (s.len / 2000).toFixed(2) + " km";
+    ui.pillDelta.textContent = `${outKm} out ×2`; ui.pill.dataset.state = "";
+    ui.delta.innerHTML = `${outKm} out<br>same way back`;
+  }
   const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   ui.turns.textContent = legs.length ? [plural(s.turns, "corner", "corners"), s.backs ? plural(s.backs, "turn-back", "turn-backs") : "no turn-backs",
     s.lights ? plural(s.lights, "traffic light", "traffic lights") : "no traffic lights", s.stops ? plural(s.stops, "stop sign", "stop signs") : "no stop signs"].join(" · ") : "";
@@ -1375,7 +1386,7 @@ function drawRouteMarks() {
   waypoints.forEach((k, idx) => {
     const [x, y] = toScreen(G.nx[k], G.ny[k]);
     if (idx === 0) return;
-    const held = drag && drag.armed && drag.wp === idx;
+    const held = (drag && drag.armed && drag.wp === idx) || (selNode === k && !(drag && drag.armed));
     if (held) { ctx.beginPath(); ctx.arc(x, y, 20, 0, 7); ctx.fillStyle = "rgb(255 255 255 / .55)"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = colors["--route"]; ctx.stroke(); }
     ctx.beginPath(); ctx.arc(x, y, held ? 10 : 7, 0, 7);
     // free points: white with a dark ring; pinned (yours): dark with a white ring
@@ -1442,9 +1453,10 @@ function liveReroute() {
   requestAnimationFrame(() => { liveQueued = false; if (!drag || drag.wp == null) return; rerouteAround(drag.wp); buildRouteGeometry(); renderStats(); draw(); });
 }
 // Creating and moving are separate gestures, so a pan that starts on a dot or the line never moves it:
-//  - press and hold a dot, then drag: move it; tap a dot: remove it
+//  - tap a dot to pick it (it grows; Remove is offered), then drag it to move it;
+//    or press and hold any dot, then drag
 //  - press and hold the line: a new dot appears there, drag to place it; tap the line: add a dot there
-//  - out-and-back: tap the map off the route to run on to there (a new turnaround)
+//  - tap the map off the route: out-and-back runs on to there (a new turnaround); a loop goes through there
 //  - anything else, including a quick drag from a dot or the line: pan
 const HOLD_MS = { mouse: 220, touch: 380 };
 function armHold(d) {
@@ -1483,7 +1495,8 @@ cv.addEventListener("pointerdown", (ev) => {
   if (wp > 0) drag = { type: "wp", wp, before: snapshot(), ...base };
   else if (leg >= 0) drag = { type: "line", leg, before: snapshot(), ...base };
   else drag = { type: "pan", ...base };
-  if (drag.type !== "pan") { const d = drag; d.timer = setTimeout(() => armHold(d), touch ? HOLD_MS.touch : HOLD_MS.mouse); }
+  if (drag.type === "wp" && waypoints[wp] === selNode) drag.armed = drag.picked = true; // the picked dot moves straight away
+  else if (drag.type !== "pan") { const d = drag; d.timer = setTimeout(() => armHold(d), touch ? HOLD_MS.touch : HOLD_MS.mouse); }
   cv.classList.add("dragging");
 });
 cv.addEventListener("pointermove", (ev) => {
@@ -1530,22 +1543,50 @@ function endPointer(ev) {
   const r = cv.getBoundingClientRect(), [wx, wy] = toWorld(ev.clientX - r.left, ev.clientY - r.top);
   if (d.type === "tap-home") { if (!d.moved) { const nd = nearestNode(wx, wy); if (nd >= 0) setHome(nd, true); } return; }
   if (d.moved && !d.armed) return; // a pan
-  if (d.type === "pan") { if (OUT && !d.folding) appendWaypoint(nearestNode(wx, wy)); return; } // a tap off the route
+  if (selNode >= 0 && !d.picked) { // a tap anywhere else lets go of the picked dot (a tap on another dot picks that one)
+    unselect();
+    if (d.type !== "wp") return;
+  }
+  if (d.folding) return;
+  if (d.type === "pan") { addPointAt(nearestNode(wx, wy)); return; } // a tap off the route
   if (d.type === "line") { // a tap on the line: a dot there, the route doesn't change
     if (!canAddDot()) return;
     const nd = nodeOnLeg(d.leg, wx, wy); if (nd < 0) return;
     undoStack.push(d.before); syncUndo();
     insertWaypoint(d.leg, nd); afterChange(false);
-    setStatus("Point added: press and hold it to move it", "Undo", undo, 3500);
+    setStatus("Point added. Tap it, then drag to move it", "Undo", undo, 3500);
     return;
   }
-  if (!d.armed) { removeWaypoint(d.wp); return; } // a tap on a dot
-  if (!d.moved && !d.created) { draw(); return; } // held, then let go where it was
+  if (!d.armed) { select(d.wp); return; } // a tap on a dot
+  if (!d.moved && !d.created) { if (d.picked) unselect(); else draw(); return; } // held (or tapped the picked dot) and let go
   undoStack.push(d.before); if (undoStack.length > 40) undoStack.shift(); syncUndo();
   pinned[d.wp] = true;
   rerouteAround(d.wp); afterChange(false);
+  if (d.picked) select(d.wp); // still picked, at its new place
   if (d.moved && !OUT) autoFit();
   else if (d.created && !d.moved) setStatus("Point added", "Undo", undo, 3000);
+}
+function select(i) {
+  selNode = waypoints[i]; draw();
+  setStatus("Drag this dot to move it", "Remove", () => { const j = waypoints.indexOf(selNode); unselect(); if (j > 0) removeWaypoint(j); });
+}
+function unselect() { if (selNode < 0) return; selNode = -1; clearStatus(); draw(); }
+// A tap on the map off the route: out-and-back runs on to there; a loop takes a detour through there.
+function addPointAt(nd) {
+  if (nd < 0) { setStatus("No street here to put a point on", null, null, 2500); return; }
+  if (OUT) { appendWaypoint(nd); return; }
+  if (!waypoints.length || waypoints.includes(nd) || !canAddDot()) return;
+  let best = 0, bc = Infinity;
+  for (let i = 0; i < waypoints.length; i++) {
+    const a = waypoints[i], b = waypoints[(i + 1) % waypoints.length], c = straight(a, nd) + straight(nd, b) - straight(a, b);
+    if (c < bc) { bc = c; best = i; }
+  }
+  pushUndo(); tuning = false;
+  insertWaypoint(best, nd);
+  if (legs.some((l) => !l)) { undo(); setStatus("No way to run through there", null, null, 3000); return; }
+  afterChange(false);
+  setStatus("Point added: the loop now goes through it", "Undo", undo, 3000);
+  autoFit();
 }
 cv.addEventListener("pointerup", endPointer);
 cv.addEventListener("pointercancel", endPointer);
@@ -1796,7 +1837,7 @@ let statusTimer = 0;
 function setStatus(text, actionLabel, action, ms) {
   clearTimeout(statusTimer);
   ui.status.hidden = false; ui.status.textContent = text;
-  if (actionLabel) { const b = document.createElement("button"); b.textContent = actionLabel; b.onclick = () => { action(); clearStatus(); }; ui.status.appendChild(b); }
+  if (actionLabel) { const b = document.createElement("button"); b.textContent = actionLabel; b.onclick = () => { clearStatus(); action(); }; ui.status.appendChild(b); }
   if (ms) statusTimer = setTimeout(clearStatus, ms);
 }
 function clearStatus() { clearTimeout(statusTimer); ui.status.hidden = true; }
@@ -1820,7 +1861,7 @@ function wire() {
   // 21.1 and 42.2 aren't on the 0.5 grid: allow them
   ui.dist.step = "0.1";
   let distTimer = 0;
-  const onDist = (now) => { setDistLabel(); save({ dist: +ui.dist.value }); if (legs.length) renderStats(); clearTimeout(distTimer); distTimer = setTimeout(() => (pinned.some(Boolean) && ui.autoFit.checked ? autoFit() : generate()), now ? 0 : 450); };
+  const onDist = (now) => { setDistLabel(); save({ dist: +ui.dist.value }); if (legs.length) renderStats(); clearTimeout(distTimer); distTimer = setTimeout(() => (OUT && pinned.some(Boolean) ? null : pinned.some(Boolean) && ui.autoFit.checked ? autoFit() : generate()), now ? 0 : 450); };
   ui.dist.addEventListener("input", () => { ui.dist.value = Math.round(+ui.dist.value * 2) / 2; onDist(false); });
   $("dist-minus").onclick = () => { ui.dist.value = Math.max(2, Math.round((+ui.dist.value - 0.5) * 2) / 2); onDist(false); };
   $("dist-plus").onclick = () => { ui.dist.value = Math.min(45, Math.round((+ui.dist.value + 0.5) * 2) / 2); onDist(false); };
@@ -1828,6 +1869,7 @@ function wire() {
   ui.lights.addEventListener("change", () => { setLights(+ui.lights.value / 100); save({ lights: +ui.lights.value }); generate(); });
   ui.hills.addEventListener("change", () => { setHills(+ui.hills.value / 100); save({ hills: +ui.hills.value }); generate(); });
   ui.gen.onclick = nextLoop;
+  $("draw").onclick = startDrawing;
   for (const b of $("modes").children) b.onclick = () => setMode(b.dataset.mode === "out");
   ui.undo.onclick = undo;
   ui.mapUndo.onclick = undo;
@@ -1863,7 +1905,7 @@ function renderMode() {
   $("actual-label").textContent = OUT ? "This route" : "This loop";
   $("key-route").textContent = OUT ? "Your route" : "Your loop";
   // out-and-back is drawn freely: edits don't pull the other dots back to the target distance
-  $("auto-fit-row").hidden = OUT; $("help-out").hidden = !OUT;
+  $("auto-fit-row").hidden = OUT; $("help-out").hidden = !OUT; $("draw").hidden = !OUT;
 }
 function setMode(out) {
   if (out === OUT || !G) return;
@@ -1871,6 +1913,15 @@ function setMode(out) {
   OUT = out; renderMode(); save({ mode: OUT ? "out" : "loop" });
   waypoints = []; legs = []; pinned = []; afterChange(false); // the old route doesn't fit the new shape
   generate(true);
+}
+
+// Out and back drawn by hand: start from home and tap the way out, point by point.
+function startDrawing() {
+  if (!G || home == null) return;
+  pushUndo(); bumpRun(); tuning = false; selNode = -1;
+  waypoints = [home]; legs = []; pinned = [false]; afterChange(false);
+  setSheet(false);
+  setStatus("Tap the map to draw your way out, point by point. The way back is the same, so the total is twice what you draw.", "OK", () => {});
 }
 
 // ---------------------------------------------------------------- phone bottom sheet
