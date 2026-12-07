@@ -72,6 +72,7 @@ canvas#map.dragging { cursor: grabbing; }
 canvas#map.on-route { cursor: copy; }
 canvas#map.on-point { cursor: move; }
 canvas#map.pick { cursor: crosshair; }
+canvas#map.holding { cursor: grabbing; }
 
 header { position: relative; }
 .install { position: absolute; top: 0; right: 0; }
@@ -154,6 +155,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .toggle { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4; cursor: pointer; }
 .toggle input { margin-top: 2px; accent-color: var(--accent); }
 .zoom { position: absolute; right: max(14px, env(safe-area-inset-right, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; box-shadow: var(--shadow); border-radius: 10px; overflow: hidden; }
+.mapundo { position: absolute; right: max(14px, env(safe-area-inset-right, 0px)); bottom: calc(148px + env(safe-area-inset-bottom, 0px)); height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font: 600 14px var(--f-body); cursor: pointer; }
 .zoom button { width: 40px; height: 40px; border: 0; background: var(--panel); color: var(--ink); font-size: 20px; cursor: pointer; }
 .zoom button + button { border-top: 1px solid var(--line); }
 .mapkey { position: absolute; left: max(14px, env(safe-area-inset-left, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--panel); box-shadow: var(--shadow); border-radius: 10px; padding: 8px 10px; font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; }
@@ -200,6 +202,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   .mapkey { display: none; }
   .zoom { bottom: 28px; }
   .zoom button { width: 44px; height: 44px; }
+  .mapundo { bottom: 170px; height: 44px; font-size: 15px; }
   .distpill { padding: 6px 10px 7px; }
   .distpill b { font-size: 22px; }
   .status { white-space: normal; text-align: center; border-radius: 16px; line-height: 1.35; }
@@ -274,11 +277,12 @@ button, input, label { touch-action: manipulation; -webkit-tap-highlight-color: 
     <section class="block more" aria-labelledby="edit-label">
       <div class="label" id="edit-label">Reroute</div>
       <ul class="help">
-        <li>Drag the orange line to pull the route through a new point.</li>
-        <li>Drag a dot to move it. Dots you place turn dark and stay put.</li>
-        <li>Tap a dot to remove it.</li>
+        <li>Press and hold a dot until it grows, then drag to move it. A quick drag just moves the map.</li>
+        <li>Press and hold the orange line to add a dot there and drag it; tap the line to drop a dot without changing the route.</li>
+        <li id="help-out" hidden>Out and back: tap the map anywhere off the route to run on to there. Your edits keep whatever distance they make; Match distance brings it back to the target.</li>
+        <li>Tap a dot to remove it. Dots you place turn dark and stay put. Undo (also on the map) takes back any change.</li>
       </ul>
-      <label class="toggle"><input type="checkbox" id="auto-fit" checked> <span>Keep the distance on target: after each edit, the white dots shift to make up the difference.</span></label>
+      <label class="toggle" id="auto-fit-row"><input type="checkbox" id="auto-fit" checked> <span>Keep the distance on target: after each edit, the white dots shift to make up the difference.</span></label>
       <div class="edit-row">
         <button class="btn small" id="undo" disabled>Undo</button>
         <button class="btn small" id="fit-dist" disabled>Match distance</button>
@@ -322,6 +326,7 @@ button, input, label { touch-action: manipulation; -webkit-tap-highlight-color: 
       <span><i style="background:var(--trail)"></i>Trail</span>
       <span><i style="background:var(--major-case)"></i>Busy road</span>
     </div>
+    <button class="mapundo" id="map-undo" aria-label="Undo the last change" title="Undo (Ctrl+Z)" hidden>↶ Undo</button>
     <div class="zoom">
       <button id="zin" aria-label="Zoom in">+</button>
       <button id="zout" aria-label="Zoom out">−</button>
@@ -912,14 +917,17 @@ async function scaleLoop() {
 
 // ---------------------------------------------------------------- edits
 function snapshot() { return { waypoints: waypoints.slice(), legs: legs.slice(), pinned: pinned.slice(), home, out: OUT }; }
-function pushUndo() { if (waypoints.length) { undoStack.push(snapshot()); if (undoStack.length > 40) undoStack.shift(); } ui.undo.disabled = !undoStack.length; }
+function pushUndo(force) { if (waypoints.length || force) { undoStack.push(snapshot()); if (undoStack.length > 40) undoStack.shift(); } syncUndo(); }
+// the side panel's Undo and the one on the map (always in reach on a phone)
+function syncUndo() { ui.undo.disabled = !undoStack.length; ui.mapUndo.hidden = !undoStack.length; }
 function undo() {
   const s = undoStack.pop(); if (!s) return;
   bumpRun(); tuning = false;
   if (s.out !== OUT) { OUT = s.out; renderMode(); }
   waypoints = s.waypoints; legs = s.legs; pinned = s.pinned || waypoints.map(() => false);
   if (s.home !== home) { home = s.home; updateHomeLabel(); }
-  ui.undo.disabled = !undoStack.length; afterChange(false);
+  syncUndo(); afterChange(false);
+  setStatus("Undone", null, null, 1500);
 }
 function rerouteAround(i) {
   // recompute legs touching waypoint i
@@ -945,6 +953,33 @@ function insertWaypoint(legIdx, node) {
   pinned.splice(legIdx + 1, 0, true);
   rerouteAround(legIdx + 1);
 }
+// Out-and-back, drawn by hand: a new turnaround further on (or anywhere), however far that takes the route.
+function appendWaypoint(nd) {
+  if (nd < 0 || home == null) return;
+  if (!waypoints.length) { waypoints = [home]; legs = []; pinned = [false]; }
+  if (nd === waypoints[waypoints.length - 1]) return;
+  pushUndo(true); bumpRun(); tuning = false;
+  waypoints.push(nd); legs.push(null); pinned.push(true);
+  const li = waypoints.length - 2;
+  routeLeg(li);
+  if (!legs[li]) { undo(); setStatus("No way to run there from the last point", null, null, 3000); return; }
+  fixTurnBack(li);
+  afterChange(false);
+  setStatus("Point added", "Undo", undo, 3000);
+}
+// The node of leg li nearest to a map point, away from the leg's ends (so a new dot sits on the line).
+function nodeOnLeg(li, wx, wy) {
+  const ns = legs[li] ? legs[li].nodes : [];
+  let best = -1, bd = Infinity;
+  for (let k = 1; k < ns.length - 1; k++) { const d = (G.nx[ns[k]] - wx) ** 2 + (G.ny[ns[k]] - wy) ** 2; if (d < bd) { bd = d; best = ns[k]; } }
+  return best >= 0 ? best : nearestNode(wx, wy);
+}
+// Room for one more dot? Loops stop at what a Google Maps link takes; out-and-backs drawn by hand don't.
+function canAddDot() {
+  if (OUT || viaCount() < maxDots()) return true;
+  setStatus(`${GMAPS_STOPS} points is the most Google Maps takes: remove a dot to add another`, null, null, 3500);
+  return false;
+}
 function removeWaypoint(i) {
   if (i === 0 || waypoints.length <= 2) return false;
   pushUndo();
@@ -957,7 +992,7 @@ function removeWaypoint(i) {
   }
   afterChange(false);
   setStatus("Point removed", "Undo", undo, 4000);
-  autoFit();
+  if (!OUT) autoFit();
   return true;
 }
 
@@ -1340,7 +1375,9 @@ function drawRouteMarks() {
   waypoints.forEach((k, idx) => {
     const [x, y] = toScreen(G.nx[k], G.ny[k]);
     if (idx === 0) return;
-    ctx.beginPath(); ctx.arc(x, y, drag && drag.wp === idx ? 9 : 7, 0, 7);
+    const held = drag && drag.armed && drag.wp === idx;
+    if (held) { ctx.beginPath(); ctx.arc(x, y, 20, 0, 7); ctx.fillStyle = "rgb(255 255 255 / .55)"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = colors["--route"]; ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(x, y, held ? 10 : 7, 0, 7);
     // free points: white with a dark ring; pinned (yours): dark with a white ring
     ctx.fillStyle = pinned[idx] ? colors["--route-case"] : "#fff"; ctx.fill(); ctx.lineWidth = pinned[idx] ? 3 : 2.5; ctx.strokeStyle = pinned[idx] ? "#fff" : colors["--route-case"]; ctx.stroke();
   });
@@ -1404,25 +1441,49 @@ function liveReroute() {
   if (liveQueued) return; liveQueued = true;
   requestAnimationFrame(() => { liveQueued = false; if (!drag || drag.wp == null) return; rerouteAround(drag.wp); buildRouteGeometry(); renderStats(); draw(); });
 }
+// Creating and moving are separate gestures, so a pan that starts on a dot or the line never moves it:
+//  - press and hold a dot, then drag: move it; tap a dot: remove it
+//  - press and hold the line: a new dot appears there, drag to place it; tap the line: add a dot there
+//  - out-and-back: tap the map off the route to run on to there (a new turnaround)
+//  - anything else, including a quick drag from a dot or the line: pan
+const HOLD_MS = { mouse: 220, touch: 380 };
+function armHold(d) {
+  if (drag !== d || d.moved) return;
+  if (d.type === "line") {
+    if (!canAddDot()) { drag = { type: "pan", sx: d.sx, sy: d.sy, vx: d.vx, vy: d.vy, moved: false }; return; }
+    const [wx, wy] = toWorld(d.sx, d.sy), nd = nodeOnLeg(d.leg, wx, wy);
+    if (nd < 0) return;
+    insertWaypoint(d.leg, nd); buildRouteGeometry(); renderStats();
+    d.type = "wp"; d.wp = d.leg + 1; d.created = true;
+  }
+  d.armed = true;
+  navigator.vibrate?.(15);
+  cv.classList.add("holding");
+  draw();
+}
 cv.addEventListener("pointerdown", (ev) => {
-  cv.setPointerCapture(ev.pointerId);
+  try { cv.setPointerCapture(ev.pointerId); } catch {}
   const r = cv.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
   pointers.set(ev.pointerId, [sx, sy]);
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
+    if (drag) clearTimeout(drag.timer);
+    if (drag && drag.armed) { const d = drag; drag = null; restoreDrag(d); }
     pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: view.s }; drag = null; return;
   }
   if (!G) return;
-  setSheet(false); // phones: touching the map folds the controls away
-  if (pickHome) { drag = { type: "tap-home", sx, sy, moved: false, vx: view.x, vy: view.y }; return; }
+  // phones: touching the map folds the controls away (and that touch doesn't edit the route)
+  const folding = phone.matches && !$("rail").classList.contains("collapsed");
+  setSheet(false);
+  const base = { sx, sy, vx: view.x, vy: view.y, moved: false };
+  if (folding) { drag = { type: "pan", folding, ...base }; cv.classList.add("dragging"); return; }
+  if (pickHome) { drag = { type: "tap-home", ...base }; return; }
   const touch = ev.pointerType !== "mouse";
-  const wp = hitWaypoint(sx, sy, touch);
-  if (wp > 0) { drag = { type: "wp", wp, sx, sy, moved: false, before: snapshot() }; return; }
-  const leg = routePts.length ? hitRoute(sx, sy, touch) : -1;
-  if (leg >= 0 && viaCount() < maxDots()) { drag = { type: "newwp", leg, sx, sy, moved: false, before: snapshot() }; return; }
-  if (leg >= 0) setStatus(OUT ? `${maxDots()} points is the most Google Maps takes on an out-and-back: remove a dot to add another`
-    : `${GMAPS_STOPS} points is the most Google Maps takes: remove a dot to add another`, null, null, 3500);
-  drag = { type: "pan", sx, sy, vx: view.x, vy: view.y, moved: false };
+  const wp = hitWaypoint(sx, sy, touch), leg = wp > 0 || !routePts.length ? -1 : hitRoute(sx, sy, touch);
+  if (wp > 0) drag = { type: "wp", wp, before: snapshot(), ...base };
+  else if (leg >= 0) drag = { type: "line", leg, before: snapshot(), ...base };
+  else drag = { type: "pan", ...base };
+  if (drag.type !== "pan") { const d = drag; d.timer = setTimeout(() => armHold(d), touch ? HOLD_MS.touch : HOLD_MS.mouse); }
   cv.classList.add("dragging");
 });
 cv.addEventListener("pointermove", (ev) => {
@@ -1439,36 +1500,52 @@ cv.addEventListener("pointermove", (ev) => {
     cv.classList.toggle("on-point", onP); cv.classList.toggle("on-route", !!onR);
     return;
   }
-  const moved = Math.hypot(sx - drag.sx, sy - drag.sy) > (ev.pointerType === "mouse" ? 5 : 9);
+  const moved = Math.hypot(sx - drag.sx, sy - drag.sy) > (ev.pointerType === "mouse" ? 5 : 10);
   if (!drag.moved && !moved) return;
   drag.moved = true;
+  // moved before the hold was up: it's a pan, whatever it started on
+  if (!drag.armed && drag.type !== "pan" && drag.type !== "tap-home") { clearTimeout(drag.timer); drag.type = "pan"; }
   if (drag.type === "pan" || drag.type === "tap-home") {
     view.x = drag.vx - (sx - drag.sx) / view.s; view.y = drag.vy - (sy - drag.sy) / view.s; draw(); return;
   }
   const [wx, wy] = toWorld(sx, sy), nd = nearestNode(wx, wy);
   if (nd < 0) return;
-  if (drag.type === "newwp") { insertWaypoint(drag.leg, nd); drag.type = "wp"; drag.wp = drag.leg + 1; }
   ui.pill.classList.add("live");
   if (waypoints[drag.wp] !== nd) { bumpRun(); tuning = false; waypoints[drag.wp] = nd; liveReroute(); }
 });
+// A gesture cut short (pinch, cancel): put the route back as it was before it.
+function restoreDrag(d) {
+  bumpRun(); tuning = false;
+  waypoints = d.before.waypoints; legs = d.before.legs; pinned = d.before.pinned;
+  afterChange(false);
+}
 function endPointer(ev) {
   pointers.delete(ev.pointerId);
   if (pinch) { if (pointers.size < 2) pinch = null; drag = null; return; }
-  cv.classList.remove("dragging");
+  cv.classList.remove("dragging", "holding");
   const d = drag; drag = null; if (!d) return;
-  if (d.type === "tap-home" && !d.moved) {
-    const r = cv.getBoundingClientRect(), [wx, wy] = toWorld(ev.clientX - r.left, ev.clientY - r.top);
-    const nd = nearestNode(wx, wy); if (nd >= 0) setHome(nd, true);
+  clearTimeout(d.timer);
+  ui.pill.classList.remove("live");
+  if (ev.type === "pointercancel") { if (d.armed) restoreDrag(d); else draw(); return; }
+  const r = cv.getBoundingClientRect(), [wx, wy] = toWorld(ev.clientX - r.left, ev.clientY - r.top);
+  if (d.type === "tap-home") { if (!d.moved) { const nd = nearestNode(wx, wy); if (nd >= 0) setHome(nd, true); } return; }
+  if (d.moved && !d.armed) return; // a pan
+  if (d.type === "pan") { if (OUT && !d.folding) appendWaypoint(nearestNode(wx, wy)); return; } // a tap off the route
+  if (d.type === "line") { // a tap on the line: a dot there, the route doesn't change
+    if (!canAddDot()) return;
+    const nd = nodeOnLeg(d.leg, wx, wy); if (nd < 0) return;
+    undoStack.push(d.before); syncUndo();
+    insertWaypoint(d.leg, nd); afterChange(false);
+    setStatus("Point added: press and hold it to move it", "Undo", undo, 3500);
     return;
   }
-  ui.pill.classList.remove("live");
-  if (d.type === "wp" && !d.moved) { removeWaypoint(d.wp); return; }
-  if (d.type === "wp" && d.moved) {
-    undoStack.push(d.before); ui.undo.disabled = false;
-    pinned[d.wp] = true;
-    rerouteAround(d.wp); afterChange(false); ui.pill.classList.remove("live");
-    autoFit(); return;
-  }
+  if (!d.armed) { removeWaypoint(d.wp); return; } // a tap on a dot
+  if (!d.moved && !d.created) { draw(); return; } // held, then let go where it was
+  undoStack.push(d.before); if (undoStack.length > 40) undoStack.shift(); syncUndo();
+  pinned[d.wp] = true;
+  rerouteAround(d.wp); afterChange(false);
+  if (d.moved && !OUT) autoFit();
+  else if (d.created && !d.moved) setStatus("Point added", "Undo", undo, 3000);
 }
 cv.addEventListener("pointerup", endPointer);
 cv.addEventListener("pointercancel", endPointer);
@@ -1733,7 +1810,7 @@ function setDistLabel() {
 function wire() {
   Object.assign(ui, { dist: $("dist"), distVal: $("dist-val"), pref: $("pref"), lights: $("lights"), gen: $("gen"), actual: $("actual"), delta: $("delta"), bar: $("bar"), legend: $("legend"), turns: $("turns"),
     undo: $("undo"), fitDist: $("fit-dist"), gpx: $("gpx"), gmaps: $("gmaps"), kml: $("kml"), homeLabel: $("home-label"), moveHome: $("move-home"), status: $("status"), presets: $("presets"),
-    pill: $("distpill"), pillKm: $("pill-km"), pillDelta: $("pill-delta"), pillUp: $("pill-up"), hills: $("hills"), elev: $("elev"), elevSum: $("elev-sum"), elevProf: $("elev-prof"), elevLo: $("elev-lo"), elevHi: $("elev-hi"), autoFit: $("auto-fit"),
+    mapUndo: $("map-undo"), pill: $("distpill"), pillKm: $("pill-km"), pillDelta: $("pill-delta"), pillUp: $("pill-up"), hills: $("hills"), elev: $("elev"), elevSum: $("elev-sum"), elevProf: $("elev-prof"), elevLo: $("elev-lo"), elevHi: $("elev-hi"), autoFit: $("auto-fit"),
     saveName: $("save-name"), saveBtn: $("save-btn"), savedList: $("saved-list"), savedNote: $("saved-note"), gmapsNote: $("gmaps-note") });
   $("save-form").addEventListener("submit", saveCurrent);
   for (const v of PRESETS) {
@@ -1753,6 +1830,10 @@ function wire() {
   ui.gen.onclick = nextLoop;
   for (const b of $("modes").children) b.onclick = () => setMode(b.dataset.mode === "out");
   ui.undo.onclick = undo;
+  ui.mapUndo.onclick = undo;
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); undo(); }
+  });
   ui.fitDist.onclick = matchDistance;
   ui.autoFit.addEventListener("change", () => { save({ autoFit: ui.autoFit.checked }); if (ui.autoFit.checked) autoFit(); });
   ui.gpx.onclick = exportGpx;
@@ -1781,6 +1862,8 @@ function renderMode() {
   ui.gen.textContent = OUT ? "New route" : "New loop";
   $("actual-label").textContent = OUT ? "This route" : "This loop";
   $("key-route").textContent = OUT ? "Your route" : "Your loop";
+  // out-and-back is drawn freely: edits don't pull the other dots back to the target distance
+  $("auto-fit-row").hidden = OUT; $("help-out").hidden = !OUT;
 }
 function setMode(out) {
   if (out === OUT || !G) return;
@@ -1857,8 +1940,8 @@ async function loadAreaNow(id) {
   // forget everything that belongs to the previous map
   bumpRun(); genId++; tuning = false;
   G = null; DATA = null; layers = null; home = null; waypoints = []; legs = []; pinned = []; candidates = []; candIdx = 0; candKey = "";
-  undoStack = []; routeSigs = []; activeSaved = null;
-  ui.undo.disabled = ui.fitDist.disabled = ui.gpx.disabled = ui.kml.disabled = ui.gmaps.disabled = ui.saveBtn.disabled = true;
+  undoStack = []; routeSigs = []; activeSaved = null; syncUndo();
+  ui.fitDist.disabled = ui.gpx.disabled = ui.kml.disabled = ui.gmaps.disabled = ui.saveBtn.disabled = true;
   gScore = penW = nwD = null;
   if (!first) { buildRouteGeometry(); clearTiles(); ui.pill.hidden = true; ui.turns.textContent = ""; ui.elev.hidden = true; draw(); }
   setStatus(`Loading the ${AREAS[id].name} map…`);
